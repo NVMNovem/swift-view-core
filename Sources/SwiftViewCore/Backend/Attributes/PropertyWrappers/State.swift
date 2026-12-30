@@ -12,11 +12,12 @@
 ///
 /// Binding is lazy. A view is constructed while its *parent's* `body` runs, so at that
 /// moment the ambient identity is the parent's. The first read or projection happens
-/// while the view's own `body` runs, when its own identity is available. Two
+/// while the view's own `body` runs, when its own identity is available. The closures of
+/// a ``Binding`` that `body` makes count as part of it, whenever they run. Two
 /// consequences:
 ///
-/// - A state that `body` never reads or projects never binds, and reverts to a box per
-///   rebuild. Such a state cannot affect what is shown, only what an action sees.
+/// - A state that `body` and its bindings never read or project never binds, and reverts
+///   to a box per rebuild. Such a state cannot affect what is shown, only what an action sees.
 /// - Without an installed store (a view lowered directly in a test), every state has a
 ///   private box.
 ///
@@ -91,7 +92,7 @@ public struct State<Value> {
     public var projectedValue: Binding<Value> {
         let storage = storage
         return Binding(
-            get: { storage.value },
+            resolvedGet: { storage.value },
             set: {
                 storage.value = $0
                 ViewInvalidation.invalidate()

@@ -13,12 +13,17 @@
 /// view lowered directly in a test), `State` falls back to a private box.
 public final class StateSlotStore {
     private var slots: [StateSlotKey: RetainedBox] = [:]
+    /// The view paths of the build that runs, or of the last one.
     private var visitedPaths: Set<ViewIdentityPath> = []
     private var isBuilding = false
+    let weakSelf = WeakReference<StateSlotStore>()
 
-    public init() {}
+    public init() {
+        weakSelf.object = self
+    }
 
     deinit {
+        weakSelf.object = nil
         releaseAll()
     }
 
@@ -48,7 +53,11 @@ public final class StateSlotStore {
             }
         }
         slots = survivors
-        visitedPaths = []
+    }
+
+    /// Whether the view at `path` exists, so that a state of it may get a slot now.
+    func isAlive(_ path: ViewIdentityPath) -> Bool {
+        isBuilding || visitedPaths.contains(path)
     }
 
     func markVisited(_ path: ViewIdentityPath) {
@@ -103,6 +112,31 @@ public enum StateSlotStorage {
     static var activeStore: StateSlotStore? { store }
     static var activeScope: ViewIdentityPath? { scope }
 
+    /// The view that is being evaluated, with the store that is installed now.
+    static var currentOwner: StateSlotOwner? {
+        guard let store, let scope else { return nil }
+        return StateSlotOwner(store: store.weakSelf, path: scope)
+    }
+
+    /// Runs `body` with another store and scope, and puts back what was there. `nil` keeps
+    /// the store.
+    static func with<Result>(
+        _ store: StateSlotStore?, _ scope: ViewIdentityPath?, _ body: () -> Result
+    ) -> Result {
+        let previous = (store: self.store, scope: self.scope)
+        let entered = store ?? self.store
+        self.store = entered
+        self.scope = scope
+        defer {
+            // Unless `body` mounted or unmounted a root.
+            if self.store === entered {
+                self.store = previous.store
+                self.scope = previous.scope
+            }
+        }
+        return body()
+    }
+
     /// Records that a build reached the view at `path`.
     public static func markVisited(_ path: ViewIdentityPath) {
         store?.markVisited(path)
@@ -119,5 +153,24 @@ public enum StateSlotStorage {
 
     public static func endScope(_ previous: ViewIdentityPath?) {
         scope = previous
+    }
+}
+
+/// The view whose `body` made something that runs later, such as the closures of a
+/// ``Binding``. A `@State` these read for the first time belongs to that view.
+struct StateSlotOwner {
+    /// Not retained: a state may hold a binding, and the store holds the state.
+    let store: WeakReference<StateSlotStore>
+    let path: ViewIdentityPath
+
+    /// Runs `body` as if it were part of the view's `body`.
+    ///
+    /// Once the view is gone, a state that never had a slot gets a private box. A slot
+    /// would hand its value to the next view that appears in the same place.
+    func run<Result>(_ body: () -> Result) -> Result {
+        guard let store = store.object, store.isAlive(path) else {
+            return StateSlotStorage.with(nil, nil, body)
+        }
+        return StateSlotStorage.with(store, path, body)
     }
 }

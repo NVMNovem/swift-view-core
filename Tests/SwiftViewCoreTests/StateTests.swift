@@ -75,6 +75,161 @@ extension InstalledHostTests {
             #expect(value == 7)
         }
 
+        /// A view whose `body` only mentions its state inside the closures of a binding.
+        private struct Capitals {
+            @State var code = ""
+
+            var body: Binding<String> {
+                Binding(get: { code }, set: { code = $0 + "!" })
+            }
+        }
+
+        /// What reads the binding is another view, or a framework after every `body` ran.
+        @Test(arguments: [ViewIdentityPath.root.appending(.child(0)).appending(.body), nil])
+        func stateBehindABindingOfClosuresBelongsToItsOwnView(reader: ViewIdentityPath?) {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let owner = ViewIdentityPath.root.appending(.body)
+
+            func build() -> Binding<String> {
+                host.build {
+                    let binding = evaluate(at: owner) { Capitals().body }
+                    if let reader {
+                        _ = evaluate(at: reader) { binding.wrappedValue }
+                    } else {
+                        _ = binding.wrappedValue
+                    }
+                    return binding
+                }
+            }
+            build().wrappedValue = "ab"
+            #expect(build().wrappedValue == "ab!")
+
+            // Without the view that read it, and by the view itself.
+            let value = host.build { evaluate(at: owner) { Capitals().code } }
+            #expect(value == "ab!")
+            #expect(host.stateSlots.slotCount == 1)
+        }
+
+        @Test func twoReadersOfABindingShareTheState() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let first = ViewIdentityPath.root.appending(.child(0))
+            let second = ViewIdentityPath.root.appending(.child(1))
+
+            func build(readers: [ViewIdentityPath]) -> [String] {
+                host.build {
+                    let binding = evaluate(at: .root) { Capitals().body }
+                    return readers.map { reader in evaluate(at: reader) { binding.wrappedValue } }
+                }
+            }
+            _ = build(readers: [first, second])
+            host.build { evaluate(at: .root) { Capitals().body } }.wrappedValue = "ab"
+            #expect(build(readers: [second, first]) == ["ab!", "ab!"])
+        }
+
+        /// A binding that is written before anything reads it.
+        @Test func aBindingOfClosuresKeepsAFirstWrite() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+
+            host.build { evaluate(at: .root) { Capitals().body } }.wrappedValue = "ab"
+            let value = host.build { evaluate(at: .root) { Capitals().code } }
+            #expect(value == "ab!")
+        }
+
+        /// Another store, as a framework may keep for a list row.
+        @Test func aBindingOfClosuresKeepsItsStore() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let row = StateSlotStore()
+
+            func build(_ read: (Binding<String>) -> Void) {
+                row.beginBuild()
+                let binding = host.build {
+                    StateSlotStorage.install(row)
+                    let binding = evaluate(at: .root) { Capitals().body }
+                    StateSlotStorage.install(host.stateSlots)
+                    return binding
+                }
+                read(binding)
+                row.endBuild()
+            }
+            build { $0.wrappedValue = "ab" }
+            build { #expect($0.wrappedValue == "ab!") }
+            #expect(row.slotCount == 1)
+            #expect(host.stateSlots.slotCount == 0)
+        }
+
+        @Test func aBindingFromAViewThatLeftDoesNotBringItsStateBack() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let shown = ViewIdentityPath.root.appending(.branch(true))
+
+            let stale = host.build { evaluate(at: shown) { Capitals().body } }
+            host.build { evaluate(at: .root.appending(.branch(false))) {} }
+            stale.wrappedValue = "ab"
+            #expect(stale.wrappedValue == "ab!", "it still has a value of its own")
+            let value = host.build { evaluate(at: shown) { Capitals().code } }
+            #expect(value == "")
+        }
+
+        @Test func aBindingMayMountAnotherRoot() {
+            let first = ViewHost(requestRebuild: {})
+            let second = ViewHost(requestRebuild: {})
+            first.install()
+            defer { second.uninstall() }
+
+            let binding = first.build {
+                evaluate(at: .root) {
+                    Binding(get: { 0 }, set: { _ in
+                        first.uninstall()
+                        second.install()
+                    })
+                }
+            }
+            binding.wrappedValue = 1
+            second.build { evaluate(at: .root) { Counter().count = 3 } }
+            #expect(second.stateSlots.slotCount == 1)
+        }
+
+        /// The value is only asked for when something needs it.
+        @Test func makingABindingDoesNotReadIt() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            var reads = 0
+            _ = host.build {
+                evaluate(at: .root) { Binding(get: { reads += 1; return 1 }, set: { _ in }) }
+            }
+            #expect(reads == 0)
+        }
+
+        @Test func readingABindingLeavesTheCurrentViewAsItWas() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let reader = ViewIdentityPath.root.appending(.child(0))
+
+            for round in 0..<2 {
+                let count = host.build {
+                    let binding = evaluate(at: .root) { Capitals().body }
+                    return evaluate(at: reader) {
+                        _ = binding.wrappedValue
+                        let counter = Counter()
+                        counter.count += 1
+                        return counter.count
+                    }
+                }
+                #expect(count == round + 1)
+            }
+        }
+
         @Test func withoutHostStateHasPrivateBox() {
             let counter = Counter()
             counter.count = 3
