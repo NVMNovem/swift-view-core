@@ -6,13 +6,17 @@
 /// A two-way connection to a value that something else owns.
 ///
 /// A binding is a pair of closures. `$state` makes one that reads and writes a
-/// ``State``; ``init(get:set:)`` makes one over anything else. Embedded Swift has no
-/// key paths, so SwiftUI's `$model.property` member lookup is not available: write
+/// ``State``; ``init(get:set:)`` makes one over anything else. `$contact.name` makes one
+/// to a property of the value, and ``Bindable`` does so for an `@Observable` object.
+/// Embedded Swift has no key paths, so there that member lookup is not available: write
 /// `Binding(get: { model.property }, set: { model.property = $0 })` instead.
 ///
 /// The closures may use a `@State` of the view whose `body` makes the binding, also when
 /// nothing else in that `body` does. They run later, often while another view is being
 /// evaluated or none is, so the binding remembers whose they are.
+#if !hasFeature(Embedded)
+@dynamicMemberLookup
+#endif
 @propertyWrapper
 public struct Binding<Value> {
     private let getter: () -> Value
@@ -29,7 +33,7 @@ public struct Binding<Value> {
         self.init(get: get, set: set, owner: nil)
     }
 
-    private init(get: @escaping () -> Value, set: @escaping (Value) -> Void, owner: StateSlotOwner?) {
+    fileprivate init(get: @escaping () -> Value, set: @escaping (Value) -> Void, owner: StateSlotOwner?) {
         getter = get
         setter = set
         self.owner = owner
@@ -59,3 +63,22 @@ public struct Binding<Value> {
         self
     }
 }
+
+#if !hasFeature(Embedded)
+extension Binding {
+    /// A binding to a property of the value: `$contact.name`.
+    public subscript<Subject>(dynamicMember keyPath: WritableKeyPath<Value, Subject>) -> Binding<Subject> {
+        let getter = getter
+        let setter = setter
+        return Binding<Subject>(
+            get: { getter()[keyPath: keyPath] },
+            set: { new in
+                var value = getter()
+                value[keyPath: keyPath] = new
+                setter(value)
+            },
+            owner: owner
+        )
+    }
+}
+#endif
