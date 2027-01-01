@@ -130,6 +130,86 @@ extension InstalledHostTests {
             #expect(build(readers: [second, first]) == ["ab!", "ab!"])
         }
 
+        /// A view whose `body` reads its state only while it is expanded, and always
+        /// hands out an action that writes it.
+        private struct Visits {
+            var isExpanded: Bool
+            @State var count = 0
+
+            var body: (shown: Int?, action: () -> Void, owner: StateSlotOwner?) {
+                (isExpanded ? count : nil, { count += 1 }, StateSlotStorage.currentOwner)
+            }
+        }
+
+        @Test func actionOfAViewWritesAStateItsBodyDidNotRead() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let path = ViewIdentityPath.root.appending(.body)
+
+            // Each build makes the view again, and the action runs after the build.
+            for _ in 0..<3 {
+                let view = host.build { evaluate(at: path) { Visits(isExpanded: false).body } }
+                view.owner!.run(view.action)
+            }
+            let shown = host.build { evaluate(at: path) { Visits(isExpanded: true).body.shown } }
+            #expect(shown == 3)
+            #expect(host.stateSlots.slotCount == 1)
+        }
+
+        @Test func actionWithoutItsOwnerLosesWhatItWrote() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let path = ViewIdentityPath.root.appending(.body)
+
+            host.build { evaluate(at: path) { Visits(isExpanded: false).body } }.action()
+            let shown = host.build { evaluate(at: path) { Visits(isExpanded: true).body.shown } }
+            #expect(shown == 0)
+        }
+
+        @Test func actionOfAViewThatLeftDoesNotBringItsStateBack() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let path = ViewIdentityPath.root.appending(.body)
+
+            let view = host.build { evaluate(at: path) { Visits(isExpanded: false).body } }
+            host.build {}
+            view.owner!.run(view.action)
+            #expect(host.stateSlots.slotCount == 0)
+            let shown = host.build { evaluate(at: path) { Visits(isExpanded: true).body.shown } }
+            #expect(shown == 0)
+        }
+
+        @Test @MainActor func taskOfAViewWritesAStateItsBodyDidNotRead() async {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let path = ViewIdentityPath.root.appending(.body)
+
+            let view = host.build { evaluate(at: path) { Visits(isExpanded: false).body } }
+            await view.owner!.runTask {
+                await Task.yield()
+                view.action()
+            }
+            let shown = host.build { evaluate(at: path) { Visits(isExpanded: true).body.shown } }
+            #expect(shown == 1)
+        }
+
+        @Test @MainActor func taskMadeInAnActionWritesAStateItsBodyDidNotRead() async {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let path = ViewIdentityPath.root.appending(.body)
+
+            let view = host.build { evaluate(at: path) { Visits(isExpanded: false).body } }
+            let task = view.owner!.runAction { Task { view.action() } }
+            await task.value
+            let shown = host.build { evaluate(at: path) { Visits(isExpanded: true).body.shown } }
+            #expect(shown == 1)
+        }
+
         /// A binding that is written before anything reads it.
         @Test func aBindingOfClosuresKeepsAFirstWrite() {
             let host = ViewHost(requestRebuild: {})

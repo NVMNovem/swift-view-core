@@ -13,11 +13,12 @@
 /// Binding is lazy. A view is constructed while its *parent's* `body` runs, so at that
 /// moment the ambient identity is the parent's. The first read or projection happens
 /// while the view's own `body` runs, when its own identity is available. The closures of
-/// a ``Binding`` that `body` makes count as part of it, whenever they run. Two
+/// a ``Binding`` that `body` makes count as part of it, whenever they run, and so do the
+/// actions and tasks that a framework runs for the view through ``StateSlotOwner``. Two
 /// consequences:
 ///
-/// - A state that `body` and its bindings never read or project never binds, and reverts
-///   to a box per rebuild. Such a state cannot affect what is shown, only what an action sees.
+/// - A state that none of these reads or projects never binds, and reverts to a box per
+///   rebuild. Nothing can tell.
 /// - Without an installed store (a view lowered directly in a test), every state has a
 ///   private box.
 ///
@@ -60,9 +61,7 @@ public struct State<Value> {
     private var storage: Storage {
         if let storage = cell.storage { return storage }
 
-        guard let store = StateSlotStorage.activeStore,
-              let path = StateSlotStorage.activeScope
-        else {
+        guard let (store, path) = StateSlotStorage.binding else {
             let storage = Storage(cell.initialValue)
             cell.storage = storage
             return storage
