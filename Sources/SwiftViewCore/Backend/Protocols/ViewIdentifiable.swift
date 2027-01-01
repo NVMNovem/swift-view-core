@@ -26,3 +26,13 @@ public extension ViewIdentifiable where Self: RawRepresentable, RawValue == Int 
 public extension ViewIdentifiable where Self: RawRepresentable, RawValue == String {
     var viewIdentityToken: ViewIdentityToken { .string(rawValue) }
 }
+
+/// An identity that may be missing, such as the `id` of a record that is not saved yet.
+///
+/// All elements without one share an identity, as in SwiftUI. It is a string no real
+/// identity is likely to be, so that ``ViewIdentityToken`` needs no case for it.
+extension Optional: ViewIdentifiable where Wrapped: ViewIdentifiable {
+    public var viewIdentityToken: ViewIdentityToken {
+        self?.viewIdentityToken ?? .string("\u{0}nil")
+    }
+}

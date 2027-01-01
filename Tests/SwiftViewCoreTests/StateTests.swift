@@ -20,6 +20,44 @@ extension InstalledHostTests {
             @State var count = 0
         }
 
+        private struct Seeded {
+            @State var count: Int
+            @State var name: String
+
+            init(count: Int) {
+                _count = State(initialValue: count)
+                _name = State(initialValue: "n\(count)")
+            }
+        }
+
+        @Test func initialValueSeedsAStateAndLaterValuesAreIgnored() {
+            let host = ViewHost(requestRebuild: {})
+            host.install()
+            defer { host.uninstall() }
+            let path = ViewIdentityPath.root.appending(.body)
+
+            host.build { evaluate(at: path) {
+                let view = Seeded(count: 3)
+                view.count += 1
+                _ = view.name
+            } }
+            let (count, name) = host.build { evaluate(at: path) {
+                let view = Seeded(count: 10)
+                return (view.count, view.name)
+            } }
+
+            #expect(count == 4)
+            #expect(name == "n3")
+            #expect(host.stateSlots.slotCount == 2)
+        }
+
+        @Test func optionalIdentity() {
+            #expect(Optional(4).viewIdentityToken == 4.viewIdentityToken)
+            #expect(Optional<Int>.none.viewIdentityToken != 0.viewIdentityToken)
+            #expect(Optional<String>.none.viewIdentityToken != "".viewIdentityToken)
+            #expect(Optional<String>.none.viewIdentityToken == Optional<Int>.none.viewIdentityToken)
+        }
+
         @Test func stateSurvivesRebuildAtSamePath() {
             let host = ViewHost(requestRebuild: {})
             host.install()
