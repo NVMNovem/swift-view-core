@@ -58,6 +58,16 @@ public struct State<Value> {
         )
     }
 
+    /// As SwiftUI has it, for an `init` that sets the state itself: `_count = State(initialValue: 3)`.
+    public init(
+        initialValue: Value,
+        file: StaticString = #fileID,
+        line: UInt32 = #line,
+        column: UInt32 = #column
+    ) {
+        self.init(wrappedValue: initialValue, file: file, line: line, column: column)
+    }
+
     private var storage: Storage {
         if let storage = cell.storage { return storage }
 
